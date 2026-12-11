@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sketch Guess</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>SKETCH GUESS!!!!</h1>
+    <p>draw something and let your friends guess it</p>
+
+    <p>
+      <label for="room-code">Room code:</label>
+      <input type="text" id="room-code" maxlength="6" />
+      <button id="join-room">Join room</button>
+      <button id="create-room">Create room</button>
+    </p>
+    <canvas id="drawing-board" width="700" height="400"></canvas>
+    <button id="clear-button">Clear board</button>
+
+    <label for="pen-color">Pen color:</label>
+    <input type="color" id="pen-color" value="#000000" />
+
+    <label for="pen-size">Pen size:</label>
+    <input type="range" id="pen-size" min="1" max="30" value="4" />
+
+    <label for="eraser">Eraser:</label>
+    <input type="checkbox" id="eraser" />
+
+    <button id="save-button">Save drawing</button>
+
+    <p id="connection-status">Connecting...</p>
+    <p id="player-count">Players: 0</p>
+
+    <ul id="player-list"></ul>
+
+    <button id="start-game" disabled>Start game</button>
+
+    <p id="game-status">Waiting for the host to start</p>
+
+    <div id="word-choices"></div>
+
+    <label for="nickname">Your name:</label>
+    <input type="text" id="nickname" maxlength="20">
+
+    <button id="set-name">Set name</button>
+
+    <label for="message-input">Message:</label>
+    <input type="text" id="message-input" />
+    <button id="send-message">Send</button>
+
+    <ul id="messages"></ul>
+
+    <script src="script.js"></script>
+  </body>
+</html>
