@@ -2,6 +2,8 @@ let canvas = document.getElementById("drawing-board");
 let pen = canvas.getContext("2d");
 let drawing = false;
 let gamePhase = "lobby";
+let hostCanStart = false;
+let roundEndsAt = 0;
 let pendingLines = [];
 let canDraw = false;
 
@@ -163,6 +165,9 @@ socket.onmessage = function (event) {
   if (data.type == "game-state") {
     gamePhase = data.phase;
 
+    roundEndsAt = data.endsAt || 0;
+    updateTimer();
+
     if (gamePhase !== "drawing") {
       setCanDraw(false);
     }
@@ -181,15 +186,23 @@ socket.onmessage = function (event) {
       gameStatus.textContent = "Round " + data.round + ":drawing";
     }
 
-    if (gamePhase !== "lobby") {
-      document.getElementById("start-game").disabled = true;
+    if (gamePhase === "reveal") {
+      if (data.endReason === "drawer-left") {
+        gameStatus.textContent = "the drawer left.";
+        if (data.word) {
+          gameStatus.textContent += " The wors was " + data.word + ".";
+        }
+      } else {
+        gameStatus.textContent = "time's up! the word was " + data.word;
+      }
     }
+
+    updateStartButton();
   }
 
   if (data.type == "room-role") {
-    let startButton = document.getElementById("start-game");
-
-    startButton.disabled = !data.canStart || gamePhase !== "lobby";
+    hostCanStart = data.canStart;
+    updateStartButton();
   }
 
   if (data.type == "draw-batch") {
@@ -374,3 +387,38 @@ function setCanDraw(allowed) {
 }
 
 setCanDraw(false);
+
+function updateTimer() {
+  let timer = document.getElementById("round-timer");
+
+  if (gamePhase !== "drawing" || !roundEndsAt) {
+    timer.textContent = "";
+    return;
+  }
+
+  let seconds = Math.max(0, Math.ceil((roundEndsAt - Date.now()) / 1000));
+  timer.textContent = "time left:" + seconds + "s";
+}
+
+setInterval(updateTimer, 250);
+
+function updateStartButton() {
+  startButton.textContent = gamePhase === "reveal" ? "next round" : "start game";
+  startButton.disabled = !hostCanStart || (gamePhase !== "lobby" && gamePhase !== "reveal");
+}
+
+let copyRoomButton = document.getElementById("copy-room-link");
+
+copyRoomButton.onclick = async function () {
+  let link = location.origin + location.pathname + "?room=" + encodeURIComponent(roomCode);
+
+  try {
+    await navigator.clipboard.writeText(link);
+    copyRoomButton.textContent = "link copied";
+    setTimeout(function () {
+      copyRoomButton.textContent = "copy room link";
+    }, 1500);
+  } catch {
+    window.prompt("copy this room link", link);
+  }
+};

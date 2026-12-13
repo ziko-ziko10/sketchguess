@@ -1,5 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
-import { createGame, startGame, chooseWord, type GameState } from "./game";
+import {
+  createGame,
+  startGame,
+  startNextRound,
+  chooseWord,
+  scoreCorrectGuess,
+  isCloseGuess,
+  type GameState,
+} from "./game";
 import { getWordChoices } from "./words";
 
 export class Room extends DurableObject {
@@ -19,13 +27,30 @@ export class Room extends DurableObject {
     let server = pair[1];
 
     this.ctx.acceptWebSocket(server);
-    this.sendPlayerCount();
+
+    if (game.phase === "drawing" || game.phase === "reveal") {
+      let storage = this.ctx.storage.kv;
+      let batchCount = storage.get<number>("board-count") || 0;
+
+      for (let i = 0; i < batchCount; i++) {
+        let batch = storage.get<string>("board:" + i);
+
+        if (batch !== undefined) {
+          server.send(batch);
+        }
+      }
+    }
+
+    await this.sendPlayerCount();
 
     server.send(
       JSON.stringify({
         type: "game-state",
         phase: game.phase,
         round: game.round,
+        endsAt: game.endsAt,
+        word: game.phase === "reveal" ? game.word : undefined,
+        endReason: game.endReason,
       }),
     );
 
@@ -35,7 +60,10 @@ export class Room extends DurableObject {
     });
   }
 
-  sendPlayerCount() {
+  async sendPlayerCount() {
+    let game = await this.ctx.storage.get<GameState>("game");
+    let scores = game?.scores || {};
+
     let players = this.ctx.getWebSockets().filter(function (player) {
       return player.readyState == WebSocket.OPEN;
     });
@@ -68,7 +96,8 @@ export class Room extends DurableObject {
         if (player === host) {
           name = name + " (host)";
         }
-        names.push(name);
+        let points = scores[info.id] || 0;
+        names.push(name + " (" + points + " pts)");
       }
     }
 
@@ -142,6 +171,8 @@ export class Room extends DurableObject {
         typeof info.id !== "string" ||
         !game ||
         game.phase !== "drawing" ||
+        game.endsAt === undefined ||
+        Date.now() >= game.endsAt ||
         info.id !== game.drawerId
       ) {
         return;
@@ -155,24 +186,35 @@ export class Room extends DurableObject {
         return;
       }
 
-      let players = this.ctx.getWebSockets().filter(function (player) {
-        return (
-          player.readyState == WebSocket.OPEN &&
-          player.deserializeAttachment() !== null
-        );
-      });
-
       let game = await this.ctx.storage.get<GameState>("game");
 
       if (!game) {
         game = createGame();
       }
 
-      let nextGame = startGame(game, players.length, info.id, getWordChoices());
+      let players = this.ctx.getWebSockets().filter(function (player) {
+        return (
+          player.readyState == WebSocket.OPEN &&
+          typeof player.deserializeAttachment()?.id === "string"
+        );
+      });
+
+      let playerIds = players.map(function (player) {
+        return player.deserializeAttachment().id;
+      });
+      playerIds.sort();
+
+      let choices = getWordChoices();
+      let nextGame =
+        game.phase === "reveal"
+          ? startNextRound(game, playerIds, choices)
+          : startGame(game, playerIds.length, info.id, choices);
 
       if (nextGame === game) {
         return;
       }
+
+      this.clearBoardHistory();
 
       await this.ctx.storage.put("game", nextGame);
 
@@ -183,15 +225,24 @@ export class Room extends DurableObject {
       });
 
       for (let player of this.ctx.getWebSockets()) {
-        if (player.readyState == WebSocket.OPEN) {
-          player.send(update);
+        if (player.readyState !== WebSocket.OPEN) {
+          continue;
+        }
+
+        player.send(JSON.stringify({ type: "clear" }));
+        player.send(update);
+
+        let playerInfo = player.deserializeAttachment();
+
+        if (playerInfo?.id === nextGame.drawerId) {
+          player.send(
+            JSON.stringify({
+              type: "word-choices",
+              words: nextGame.choices,
+            }),
+          );
         }
       }
-
-      socket.send(JSON.stringify({
-        type: "word-choices",
-        words: nextGame.choices
-      }));
 
       return;
     }
@@ -209,18 +260,22 @@ export class Room extends DurableObject {
         return;
       }
 
-      let nextGame = chooseWord(game, info.id, data.index);
+      let nextGame = chooseWord(game, info.id, data.index, Date.now());
 
-      if (nextGame === game) {
+      if (nextGame === game || nextGame.endsAt === undefined) {
         return;
       }
 
-      await this.ctx.storage.put("game", nextGame);
+      await Promise.all([
+        this.ctx.storage.put("game", nextGame),
+        this.ctx.storage.setAlarm(nextGame.endsAt),
+      ]);
 
       let update = JSON.stringify({
         type: "game-state",
         phase: nextGame.phase,
-        round: nextGame.round
+        round: nextGame.round,
+        endsAt: nextGame.endsAt,
       });
 
       for (let player of this.ctx.getWebSockets()) {
@@ -229,10 +284,12 @@ export class Room extends DurableObject {
         }
       }
 
-      socket.send(JSON.stringify({
-        type: "your-word",
-        word: nextGame.word
-      }));
+      socket.send(
+        JSON.stringify({
+          type: "your-word",
+          word: nextGame.word,
+        }),
+      );
       return;
     }
 
@@ -251,6 +308,12 @@ export class Room extends DurableObject {
         }
       }
 
+      let storage = this.ctx.storage.kv;
+      let batchCount = storage.get<number>("board-count") || 0;
+
+      storage.put("board:" + batchCount, message);
+      storage.put("board-count", batchCount + 1);
+
       for (let player of this.ctx.getWebSockets()) {
         if (player !== socket && player.readyState == WebSocket.OPEN) {
           player.send(message);
@@ -260,6 +323,8 @@ export class Room extends DurableObject {
     }
 
     if (data.type == "clear") {
+      this.clearBoardHistory();
+
       let message = JSON.stringify({
         type: "clear",
       });
@@ -292,7 +357,7 @@ export class Room extends DurableObject {
       info.name = name;
       socket.serializeAttachment(info);
 
-      this.sendPlayerCount();
+      await this.sendPlayerCount();
 
       socket.send(
         JSON.stringify({
@@ -316,6 +381,44 @@ export class Room extends DurableObject {
         return;
       }
 
+      let game = await this.ctx.storage.get<GameState>("game");
+
+      if (
+        game &&
+        game.phase === "drawing" &&
+        game.word &&
+        text.toLowerCase() === game.word.toLowerCase()
+      ) {
+        if (typeof info.id !== "string") {
+          return;
+        }
+
+        let result = scoreCorrectGuess(game, info.id, Date.now());
+
+        if (!result) {
+          return;
+        }
+
+        await this.ctx.storage.put("game", result.game);
+        await this.sendPlayerCount();
+        text = "guessed it! (+" + result.points + " points)";
+      } else if (
+        game?.phase === "drawing" &&
+        game.word &&
+        game.endsAt !== undefined &&
+        Date.now() < game.endsAt &&
+        info.id !== game.drawerId &&
+        !game.guessedIds?.includes(info.id) &&
+        isCloseGuess(text, game.word)
+      ) {
+        socket.send(JSON.stringify({
+          type: "chat",
+          name: "SketchGuess",
+          text: "So close!",
+        }));
+        return;
+      }
+
       let message = JSON.stringify({
         type: "chat",
         name: info.name,
@@ -332,10 +435,72 @@ export class Room extends DurableObject {
     }
   }
 
-  webSocketClose(socket: WebSocket, code: number) {
+  clearBoardHistory() {
+    let storage = this.ctx.storage.kv;
+    let batchCount = storage.get<number>("board-count") || 0;
+
+    for (let i = 0; i < batchCount; i++) {
+      storage.delete("board:" + i);
+    }
+    storage.delete("board-count");
+  }
+
+  async alarm() {
+    let game = await this.ctx.storage.get<GameState>("game");
+
+    if (
+      !game ||
+      game.phase !== "drawing" ||
+      game.endsAt === undefined ||
+      Date.now() < game.endsAt
+    ) {
+      return;
+    }
+
+    await this.revealRound(game);
+  }
+
+  async revealRound(game: GameState, drawerLeft = false) {
+    game.phase = "reveal";
+
+    if (drawerLeft) {
+      game.endReason = "drawer-left";
+    }
+
+    await this.ctx.storage.put("game", game);
+
+    let update = JSON.stringify({
+      type: "game-state",
+      phase: game.phase,
+      round: game.round,
+      word: game.word,
+      endReason: game.endReason,
+    });
+
+    for (let player of this.ctx.getWebSockets()) {
+      if (player.readyState === WebSocket.OPEN) {
+        player.send(update);
+      }
+    }
+  }
+
+  async webSocketClose(socket: WebSocket, code: number) {
+    let info = socket.deserializeAttachment();
+
     if (code !== 1006) {
       socket.close();
     }
-    this.sendPlayerCount();
+
+    let game = await this.ctx.storage.get<GameState>("game");
+
+    if (
+      game &&
+      info?.id === game.drawerId &&
+      (game.phase === "choosing" || game.phase === "drawing")
+    ) {
+      await this.revealRound(game, true);
+    }
+
+    await this.sendPlayerCount();
   }
 }
