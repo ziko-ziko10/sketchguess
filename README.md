@@ -1,26 +1,25 @@
-# SketchGuess
+SketchGuess
 
-I built SketchGuess for Hack Club Embassy. It's a multiplayer drawing and guessing game you can play with a mouse or touchscreen.
+I developed SketchGuess – a multi-player game which allows players to draw and guess (using either a mouse or touch screen).
 
-[Play SketchGuess](https://sketchguess.zikoozelzoz.workers.dev/)
+Play SketchGuess
 
-## How to play
+Game play
 
-Create a room and use **Copy room link** to invite a friend. You can also join with a room code. Enter a nickname and click **Set name**. The first player to set a name becomes the host and can start the game once two players have names.
+Set up a room and share a link (Copy room link) to allow friends to join. Alternatively rooms can be joined using a room code. Once players have entered their names (the first person to enter a name becomes the host), the host can begin a game for two players.
 
-The drawer picks one of three words and has 75 seconds to sketch it. Everyone else types guesses in chat. The faster you guess correctly, the more points you get. The drawer earns 10 points for each correct guess. The game reveals the word when time runs out, and the host can click **Next round** to pass the turn to the next drawer.
+Players take turns to draw (choosing from 3 words) for 75 seconds. Other players enter their guesses into a chat box. Points are awarded for correct guesses – the quicker you guess correctly the more points you receive. For every correct guess the drawer also receives 10 points. At the end of the 75 seconds the word is shown. The host can then click Next round to hand over to the next drawer for another go.
 
-You can change the pen colour and thickness, erase, clear the board, and download the drawing as a PNG. If you join during a round, the board shows the drawing so far. If you refresh, you'll need to set your name again. If the drawer leaves, the round ends so the remaining players can keep playing.
+Players can alter the colour and size of their drawing pen. They can also delete drawings and save them as a PNG file. Whilst a game is in progress, if you join a game then you will see what has been drawn. However, if you refresh your browser you will need to re-enter your name. Should the drawer exit a game, the current round finishes and the remaining players can continue to play.
 
-## Run locally
+Local execution
 
-Install Node.js and npm, then run these commands in the project folder.
+Firstly, download and install Node.js and npm. Then execute the following commands in the directory containing this project.
 
-```sh
 npm install
+
 npx wrangler dev
-```
 
-Open [localhost:8787](http://localhost:8787). To test a round on your own, open the same room in two tabs and set a different name in each.
+To play a game by yourself, open two browser windows (tabs) of the same room and enter different names for each window.
 
-The browser files are in `public/`. The TypeScript server is in `src/` and runs on Cloudflare Workers with one Durable Object per room.
+The client side code is stored in the public/ directory. The server-side code (written in TypeScript) uses Cloudflare Workers. Each room corresponds to a single Durable Object.
